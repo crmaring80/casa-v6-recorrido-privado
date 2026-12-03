@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CASA V8 - Recorrido 3D</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1014; font-family: system-ui, "Segoe UI", sans-serif; color: #fff; }
+  canvas { display: block; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  .panel { background: rgba(15,18,22,.58); border-radius: 8px; backdrop-filter: blur(6px); }
+  #hud { position: absolute; left: 16px; top: 16px; right: 330px; display: flex; gap: 8px; flex-wrap: wrap; }
+  #hud select {font:inherit;color:#fff;background:#273a34;border:1px solid #60756b;border-radius:8px;padding:8px;max-width:210px;}
+  #hud button { background: rgba(15,18,22,.62); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; backdrop-filter: blur(6px); }
+  #hud button:hover { background: rgba(40,46,54,.8); }
+  #hud button.on { background: rgba(255,255,255,.92); color: #111; }
+  #help { position: absolute; left: 16px; bottom: 16px; padding: 10px 14px; font-size: 13px; line-height: 1.6; max-width: 440px; }
+  #help b { font-weight: 600; }
+  #sun { position: absolute; right: 16px; top: 16px; padding: 8px 14px; font-size: 13px; display: flex; align-items: center; gap: 10px; }
+  #load { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #0d1014; font-size: 16px; transition: opacity .6s; }
+  #fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:21}
+  #tourStatus { display:none; position:fixed; z-index:22; left:50%; bottom:max(22px,env(safe-area-inset-bottom)); transform:translateX(-50%); max-width:calc(100vw - 40px); padding:10px 16px; border:1px solid #ffffff44; border-radius:999px; background:#101820c9; box-shadow:0 8px 28px #0008; backdrop-filter:blur(8px); font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  body.touring #tourStatus { display:block; }
+  #mobileControls { display: none; }
+@media(max-width:900px){#hud{right:16px;top:61px;gap:6px}#hud button{font-size:12px;padding:6px 9px}#hud select{font-size:12px;padding:6px 8px}#sun{top:14px;left:16px;right:auto}#help{font-size:11px;max-width:calc(100vw - 32px)}}
+@media (pointer:coarse), (max-width:900px) {
+  #help { display:none; }
+  #mobileControls { display:flex; position:fixed; z-index:20; left:16px; right:16px; bottom:max(16px,env(safe-area-inset-bottom)); align-items:flex-end; justify-content:space-between; pointer-events:none; }
+  #mobileStick { width:122px; height:122px; border-radius:50%; border:2px solid #ffffff66; background:#10182077; position:relative; pointer-events:auto; touch-action:none; box-shadow:0 8px 24px #0007; }
+  #mobileKnob { width:52px; height:52px; border-radius:50%; background:#f4f0e8dd; border:2px solid #fff; position:absolute; left:35px; top:35px; box-shadow:0 4px 15px #0008; pointer-events:none; }
+  #mobileHint { max-width:190px; padding:9px 12px; border-radius:10px; background:#101820aa; color:#fff; font-size:12px; line-height:1.35; text-align:right; }
+}
+@media (orientation:portrait) and (max-width:700px) {
+  #hud { left:12px; right:12px; top:max(58px,calc(env(safe-area-inset-top) + 48px)); gap:6px; }
+  #hud button, #hud select { min-height:42px; font-size:13px; }
+  #sun { left:12px; right:12px; top:max(8px,env(safe-area-inset-top)); justify-content:center; }
+  body.touring #hud { top:max(12px,env(safe-area-inset-top)); right:auto; }
+  body.touring #hud > :not(#bTour), body.touring #sun, body.touring #mobileControls { display:none; }
+  body.touring #bTour { min-height:44px; padding:8px 14px; box-shadow:0 8px 24px #0007; }
+  #tourStatus { bottom:max(24px,env(safe-area-inset-bottom)); font-size:13px; }
+}
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="hud">
+  <button id="bTour" class="on">Recorrido automático</button>
+  <button id="bWalk">Caminar</button>
+  <button id="bIn">Interior</button><select id="bRoom" aria-label="Ambiente"><option value="">Ir a un ambiente…</option></select>
+  <button id="bFront">Fachada</button>
+  <button id="bAir">Vista aérea</button>
+  <button id="bC" title="Cambiar techo y colores de muros">Propuesta</button>
+  <button id="bQ"title="Sombras suaves y reflejos de espejos. Puede reducir la fluidez.">Calidad alta</button>
+</div>
+<div id="sun" class="panel">Hora del día <input id="hour" type="range" min="6" max="18" step="0.25" value="10"> <span id="hourOut">10:00</span></div>
+<div id="help" class="panel">
+  <b>Arrastra</b> para mirar · <b>W A S D</b> o flechas para moverte · <b>Shift</b> correr<br>
+  <b>F</b> cambia entre caminar y volar · <b>Q / E</b> bajar / subir en vuelo · rueda: avanzar
+</div>
+<div id="mobileControls" aria-label="Controles móviles">
+  <div id="mobileStick" aria-label="Palanca para caminar"><div id="mobileKnob"></div></div>
+  <div id="mobileHint">Palanca izquierda: caminar<br>Desliza a la derecha: mirar</div>
+</div>
+<div id="fade"></div>
+<div id="tourStatus" role="status" aria-live="polite">Recorrido automático · Fachada</div>
+<div id="load">Cargando modelo de Revit…</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { softenFurniture } from './formas_organicas.js';
+import { daylightEnvironment,finishMaterial,softenBox,windowLighting,roomMirrors,realismStats } from './realismo.js';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// ---------- Configuracion ----------
+const FT = 0.3048;          // Revit exporta el FBX en pies y con Z hacia arriba
+const EYE = 1.65;           // altura de ojos en metros
+
+// ---------- Renderizador ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.95;   // CASA V5: algo mas de luz para que el crema se vea como en Revit
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.08, 2000);
+function fitCameraToScreen() {
+  camera.aspect = innerWidth / innerHeight;
+  // en vertical el campo horizontal es angosto: el recorrido abre mas la vista
+  camera.fov = innerHeight > innerWidth ? (window.__touring ? 92 : 78) : (window.__touring ? 62 : 55);
+  camera.updateProjectionMatrix();
+}
+fitCameraToScreen();
+
+// ---------- Cielo, sol y luz ambiente ----------
+const sky = new Sky();
+sky.scale.setScalar(5000);
+scene.add(sky);
+const su = sky.material.uniforms;
+su.turbidity.value = 3.5; su.rayleigh.value = 1.4; su.mieCoefficient.value = 0.004; su.mieDirectionalG.value = 0.85;
+
+const sun = new THREE.DirectionalLight(0xfff1dc, 3.2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.bias = -0.0003;
+sun.shadow.normalBias = 0.012;
+sun.shadow.radius=3;
+scene.add(sun, sun.target);
+const hemi = new THREE.HemisphereLight(0xfff1de, 0xc4a98a, 0.5);   // luz ambiente calida (antes azulada)
+scene.add(hemi);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+let envRT = null;
+const hdrEnvironment=await daylightEnvironment(renderer,pmrem);
+let updateWindowLights=()=>{}; let updateMirrors=()=>{};
+let currentHour=10;
+const sunDir = new THREE.Vector3();
+const center = new THREE.Vector3();
+let radius = 10, floorY = 0, lawnY = -2;
+let lamps = [];             // luces de lampara del mobiliario
+
+function setHour(h) {
+  currentHour=h;
+  // Trayectoria solar simplificada. El sol sale por la esquina noroeste del modelo (-X, -Z)
+  // y se pone por la sureste. SUN_TURN gira toda la trayectoria: 0 = sale por +X, 135 = sale por el noroeste.
+  const SUN_TURN = 135;
+  const t = (h - 6) / 12, k = Math.sin(t * Math.PI);
+  const elev = k * 66 + 3, azim = THREE.MathUtils.lerp(100, -100, t) + SUN_TURN;
+  sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elev), THREE.MathUtils.degToRad(azim));
+  su.sunPosition.value.copy(sunDir);
+  sun.color.setRGB(1, 0.95 - (1 - k) * 0.28, 0.86 - (1 - k) * 0.5);
+  sun.intensity = .75 + k * 1.75;
+  hemi.intensity = .12 + k * .25;
+  sun.position.copy(center).addScaledVector(sunDir, radius * 4);
+  sun.target.position.copy(center);
+  renderer.shadowMap.needsUpdate = true;
+  const dusk = h <= 7.25 || h >= 16.75;        // lamparas encendidas solo con el sol bajo
+  lamps.forEach(l => { l.visible = dusk; });
+  if(hdrEnvironment) scene.environment=hdrEnvironment.texture;
+  else {
+    if (envRT) envRT.dispose();
+    const s2 = new THREE.Scene(); s2.add(sky.clone());
+    envRT = pmrem.fromScene(s2, 0, 0.1, 6000);scene.environment = envRT.texture;
+  }
+  const hh = Math.floor(h), mm = Math.round((h - hh) * 60);
+  document.getElementById('hourOut').textContent = hh + ':' + String(mm).padStart(2, '0');
+}
+
+// ---------- Texturas procedurales ----------
+// Las coordenadas UV se generan en metros (ver boxUV), asi que repeat = 1 / tamano de la baldosa
+function tex(size, tileMeters, draw) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1 / tileMeters, 1 / tileMeters);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  t.userData.canvas = c;
+  return t;
+}
+// Relieve: el mismo dibujo de la textura se usa como mapa de relieve (juntas y vetas quedan hundidas)
+function relief(t) {
+  const b = new THREE.CanvasTexture(t.userData.canvas);
+  b.wrapS = b.wrapT = THREE.RepeatWrapping; b.repeat.copy(t.repeat); b.anisotropy = 8;
+  return b;
+}
+const rnd = (a, b) => a + Math.random() * (b - a);
+function speckle(g, s, n, fn) { for (let i = 0; i < n; i++) { g.fillStyle = fn(); g.fillRect(Math.random() * s, Math.random() * s, rnd(1, 3), rnd(1, 3)); } }
+
+const T = {
+  grass: tex(512, 3, (g, s) => {
+    g.fillStyle = '#5b7f35'; g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 30000; i++) { g.fillStyle = `hsl(${rnd(82, 112)},${rnd(42, 68)}%,${rnd(28, 48)}%)`; g.fillRect(Math.random() * s, Math.random() * s, 1.5, rnd(2, 6)); }
+  }),
+  earth: tex(256, 2, (g, s) => { g.fillStyle = '#5b4632'; g.fillRect(0, 0, s, s); speckle(g, s, 9000, () => `hsl(${rnd(22, 34)},${rnd(22, 38)}%,${rnd(18, 34)}%)`); }),
+  plaster: tex(1024, 2.5, (g, s) => {
+    g.fillStyle = '#e6e2d8'; g.fillRect(0, 0, s, s);
+    // manchas suaves de llana + grano fino de estuco
+    for (let i = 0; i < 260; i++) { const x = Math.random() * s, y = Math.random() * s, r = rnd(20, 90); const gr = g.createRadialGradient(x, y, 0, x, y, r); const c = Math.random() < .5 ? '255,255,255' : '150,142,128'; gr.addColorStop(0, `rgba(${c},${rnd(.03, .08)})`); gr.addColorStop(1, `rgba(${c},0)`); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); }
+    speckle(g, s, 60000, () => `rgba(${Math.random() < .5 ? '255,255,255' : '110,102,90'},${rnd(.03, .11)})`);
+  }),
+  concrete: tex(512, 3, (g, s) => { g.fillStyle = '#a9a8a3'; g.fillRect(0, 0, s, s); speckle(g, s, 22000, () => `rgba(${Math.random() < .5 ? '255,255,255' : '40,40,40'},${rnd(.03, .12)})`); g.strokeStyle = 'rgba(60,60,60,.25)'; g.lineWidth = 2; g.strokeRect(0, 0, s, s); }),
+  wood: tex(1024, 2.4, (g, s) => {
+    const rows = 12, h = s / rows;
+    for (let r = 0; r < rows; r++) {
+      let x = -rnd(0, s * .5);
+      while (x < s) {
+        const w = rnd(s * .35, s * .6);
+        g.fillStyle = `hsl(${rnd(25, 30)},${rnd(44, 52)}%,${rnd(40, 47)}%)`; g.fillRect(x, r * h, w, h);
+        for (let i = 0; i < 26; i++) { g.strokeStyle = `rgba(60,30,10,${rnd(.04, .14)})`; g.lineWidth = rnd(.5, 1.5); const y = r * h + rnd(2, h - 2); g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x + w * .3, y + rnd(-3, 3), x + w * .6, y + rnd(-3, 3), x + w, y); g.stroke(); }
+        g.fillStyle = 'rgba(30,15,5,.55)'; g.fillRect(x + w - 1.5, r * h, 1.5, h);
+        x += w;
+      }
+      g.fillStyle = 'rgba(30,15,5,.55)'; g.fillRect(0, r * h, s, 1.5);
+    }
+  }),
+  shingle: tex(512, 1.6, (g, s) => {
+    const rows = 8, h = s / rows, cols = 6, w = s / cols;
+    for (let r = 0; r < rows; r++) for (let c = -1; c < cols; c++) {
+      const x = c * w + (r % 2 ? w / 2 : 0);
+      g.fillStyle = `hsl(${rnd(18, 28)},${rnd(18, 30)}%,${rnd(24, 36)}%)`; g.fillRect(x, r * h, w, h);
+      g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(x, r * h, 2, h); g.fillRect(x, r * h + h - 3, w, 3);
+      g.fillStyle = 'rgba(255,255,255,.06)'; g.fillRect(x, r * h, w, 2);
+    }
+    speckle(g, s, 9000, () => `rgba(0,0,0,${rnd(.04, .14)})`);
+  }),
+  // Lamina metalica de junta alzada: el color lo pone el material; aqui solo van juntas y brillo
+  lamina: tex(512, 0.45, (g, s) => {
+    g.fillStyle = '#e9e9e9'; g.fillRect(0, 0, s, s);
+    const gr = g.createLinearGradient(0, 0, s, 0); gr.addColorStop(0, 'rgba(0,0,0,.16)'); gr.addColorStop(0.5, 'rgba(255,255,255,.1)'); gr.addColorStop(1, 'rgba(0,0,0,.16)');
+    g.fillStyle = gr; g.fillRect(0, 0, s, s);
+    g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, 7, s); g.fillRect(s - 7, 0, 7, s);          // sombra de la junta
+    g.fillStyle = 'rgba(255,255,255,.75)'; g.fillRect(7, 0, 5, s);                                 // lomo de la junta
+    for (let i = 0; i < 60; i++) { g.fillStyle = `rgba(0,0,0,${rnd(.02, .06)})`; g.fillRect(rnd(0, s), 0, rnd(1, 3), s); }   // escurridos
+  }),
+  tile: tex(512, 1.2, (g, s) => {
+    g.fillStyle = '#b9bbbb'; g.fillRect(0, 0, s, s); speckle(g, s, 8000, () => `rgba(255,255,255,${rnd(.03, .1)})`);
+    g.strokeStyle = 'rgba(70,70,70,.6)'; g.lineWidth = 3; for (let i = 0; i <= 2; i++) { g.beginPath(); g.moveTo(i * s / 2, 0); g.lineTo(i * s / 2, s); g.moveTo(0, i * s / 2); g.lineTo(s, i * s / 2); g.stroke(); }
+  })
+};
+
+// ---------- Biblioteca de materiales PBR ----------
+const S = (o) => new THREE.MeshStandardMaterial(o);
+const P = (o) => new THREE.MeshPhysicalMaterial(o);
+const M = {
+  plaster: S({ map: T.plaster, roughness: 0.92, bumpMap: relief(T.plaster), bumpScale: 0.6 }),
+  soffit: S({ color: 0xe9e6df, roughness: 0.9 }),
+  shingle: S({ map: T.shingle, roughness: 0.95, bumpMap: relief(T.shingle), bumpScale: 3 }),
+  grass: S({ map: T.grass, roughness: 1, bumpMap: relief(T.grass), bumpScale: 2 }),
+  earth: S({ map: T.earth, roughness: 1 }),
+  concrete: S({ map: T.concrete, roughness: 0.85, bumpMap: relief(T.concrete), bumpScale: 0.8 }),
+  column: S({ map: T.plaster, color: 0xf2efe8, roughness: 0.88, bumpMap: relief(T.plaster), bumpScale: 0.6 }),
+  wood: S({ map: T.wood, roughness: 0.38, bumpMap: relief(T.wood), bumpScale: 1.2 }),
+  tile: S({ map: T.tile, roughness: 0.16, bumpMap: relief(T.tile), bumpScale: 1.5 }),
+  doorWood: S({ color: 0x7a4a26, roughness: 0.5 }),
+  frame: S({ color: 0x5b3a1e, roughness: 0.5 }),
+  frameWhite: S({ color: 0xece9e2, roughness: 0.6 }),
+  metal: S({ color: 0x2a2c2f, roughness: 0.4, metalness: 0.85 }),
+  chrome: S({ color: 0xd9dde0, roughness: 0.12, metalness: 1 }),
+  glass: P({ color: 0xd4e8ee, roughness: 0.02, metalness: 0, transparent: true, opacity: 0.2, envMapIntensity: 1.8, side: THREE.DoubleSide, depthWrite: false }),
+  carPaint: P({ color: 0x1d4b86, roughness: 0.3, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.05 }),   // azul metalizado
+  carRim: S({ color: 0x3b3e43, roughness: 0.3, metalness: 0.85 }),
+  carHead: P({ color: 0xf4f6f8, roughness: 0.05, metalness: 0.4, emissive: 0x9a9890, envMapIntensity: 2 }),
+  carGlass: P({ color: 0x0b1014, roughness: 0.04, metalness: 0.2, envMapIntensity: 2, clearcoat: 1 }),
+  carDark: S({ color: 0x18191b, roughness: 0.7 }),
+  carSeat: S({ color: 0x6f7074, roughness: 0.9 }),
+  retaining: S({ map: T.concrete, color: 0xb8b4aa, roughness: 0.95 }),
+  rubber: S({ color: 0x0c0c0d, roughness: 0.95 }),
+  carRed: S({ color: 0x9a0d0d, roughness: 0.25, emissive: 0x2a0000 }),
+  carLight: P({ color: 0xffffff, roughness: 0.05, metalness: 0.3, envMapIntensity: 2 }),
+  fallback: S({ color: 0xcfccc4, roughness: 0.85 })
+};
+M.glass.userData.ghost = true;   // el suelo no "choca" con el vidrio
+
+// ---------- Pintura de muros y propuestas de techo ----------
+// Cada cara de muro se pinta segun hacia donde mira: interior, exterior o muro de acento.
+const paint = (color) => S({ map: T.plaster, color, roughness: 0.9, bumpMap: M.plaster.bumpMap, bumpScale: 0.6 });
+M.wallInt = paint(0xf6f1e7);
+M.wallExt = paint(0xffffff);
+M.acc = [paint(0xffffff), paint(0xffffff), paint(0xffffff), paint(0xffffff)];
+const reliefLamina = relief(T.lamina), reliefShingle = M.shingle.bumpMap;
+
+// Zonas interiores [x0, x1, z0, z1] a ejes de muros (las mismas del cielo raso)
+const ZONES = [[254.92, 261.24, 156.89, 166.0], [261.24, 262.5, 152.95, 165.4], [262.5, 265.65, 152.95, 167.79], [259.1, 261.24, 152.95, 155.65], [265.65, 266.16, 162.6, 164.24]];   // CASA V8 (ejes de muros)
+// Muros de acento: zona donde cae un punto a 20 cm delante de la cara
+const ACCENTS = [];   // CASA V5: sin muros de acento definidos
+const inRect = (r, x, z) => x > r[0] && x < r[1] && z > r[2] && z < r[3];
+function wallClass(x, z) {
+  for (let i = 0; i < ACCENTS.length; i++) if (inRect(ACCENTS[i], x, z)) return 2 + i;
+  for (const r of ZONES) if (inRect(r, x, z)) return 0;
+  return 1;
+}
+// Reparte los triangulos de cada muro por clase. split = true crea una malla por clase (para poder fundirlas).
+function paintWalls(root, filter, split) {
+  const list = [];
+  root.traverse(o => { if (o.isMesh && o.visible && filter(o)) list.push(o); });
+  const mats = [M.wallInt, M.wallExt, ...M.acc];
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+  for (const o of list) {
+    const geo = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry;
+    const P = geo.attributes.position, N = geo.attributes.normal, U = geo.attributes.uv;
+    if (!N || !U) continue;
+    const tri = P.count / 3, cls = new Uint8Array(tri);
+    for (let t = 0; t < tri; t++) {
+      a.fromBufferAttribute(P, t * 3).applyMatrix4(o.matrixWorld);
+      b.fromBufferAttribute(P, t * 3 + 1).applyMatrix4(o.matrixWorld);
+      c.fromBufferAttribute(P, t * 3 + 2).applyMatrix4(o.matrixWorld);
+      n.subVectors(b, a).cross(c.clone().sub(a));
+      const h = Math.hypot(n.x, n.z);
+      if (h < 1e-9 || Math.abs(n.y) > h) { cls[t] = 0; continue; }           // cara horizontal
+      cls[t] = wallClass((a.x + b.x + c.x) / 3 + n.x / h * 0.2, (a.z + b.z + c.z) / 3 + n.z / h * 0.2);
+    }
+    const order = Array.from({ length: tri }, (_, i) => i).sort((i, j) => cls[i] - cls[j]);
+    const np = new Float32Array(tri * 9), nn = new Float32Array(tri * 9), nu = new Float32Array(tri * 6);
+    order.forEach((t, k) => {
+      for (let v = 0; v < 3; v++) {
+        const s = t * 3 + v, d = k * 3 + v;
+        np[d * 3] = P.getX(s); np[d * 3 + 1] = P.getY(s); np[d * 3 + 2] = P.getZ(s);
+        nn[d * 3] = N.getX(s); nn[d * 3 + 1] = N.getY(s); nn[d * 3 + 2] = N.getZ(s);
+        nu[d * 2] = U.getX(s); nu[d * 2 + 1] = U.getY(s);
+      }
+    });
+    const ranges = [];                                  // [clase, primer triangulo, cantidad]
+    for (let k = 0; k < tri;) { const cl = cls[order[k]]; let e = k; while (e < tri && cls[order[e]] === cl) e++; ranges.push([cl, k, e - k]); k = e; }
+    const make = (from, count) => {
+      const g2 = new THREE.BufferGeometry();
+      g2.setAttribute('position', new THREE.BufferAttribute(np.slice(from * 9, (from + count) * 9), 3));
+      g2.setAttribute('normal', new THREE.BufferAttribute(nn.slice(from * 9, (from + count) * 9), 3));
+      g2.setAttribute('uv', new THREE.BufferAttribute(nu.slice(from * 6, (from + count) * 6), 2));
+      return g2;
+    };
+    if (split) {
+      for (const [cl, from, count] of ranges) {
+        const m2 = new THREE.Mesh(make(from, count), mats[cl]);
+        m2.applyMatrix4(o.matrix); m2.castShadow = true; m2.receiveShadow = true; o.parent.add(m2);
+      }
+      o.parent.remove(o);
+    } else {
+      const g2 = make(0, tri);
+      for (const [cl, from, count] of ranges) g2.addGroup(from * 3, count * 3, cl);
+      o.geometry = g2; o.material = mats;
+    }
+  }
+}
+
+// Propuestas de acabado: techo + color exterior + muros de acento. El boton "Propuesta" las recorre.
+const SCHEMES = [
+  { name: 'Lámina gris · blanco cálido · verde salvia', roof: 'lamina', roofColor: 0x4d5257, rough: 0.45, metal: 0.55,
+    ext: 0xf3ede1, acc: [0x9aa88f, 0x7f9488, 0xcdb9a0, 0xa9b79f] },
+  { name: 'Lámina terracota · arena · azul grisáceo', roof: 'lamina', roofColor: 0xa4553a, rough: 0.5, metal: 0.45,
+    ext: 0xe6d9c3, acc: [0x6f8596, 0x5f778a, 0xd9c3a5, 0x9db0bd] },
+  { name: 'Teja asfáltica · blanco · terracota', roof: 'shingle', roofColor: 0xffffff, rough: 0.95, metal: 0,
+    ext: 0xf7f4ee, acc: [0xc48a6a, 0xb97f63, 0xdccbb5, 0xcaa58d] }
+];
+let schemeIdx = 0;
+function applyScheme(i) {
+  schemeIdx = (i + SCHEMES.length) % SCHEMES.length;
+  const s = SCHEMES[schemeIdx], lam = s.roof === 'lamina';
+  M.shingle.map = lam ? T.lamina : T.shingle;
+  M.shingle.bumpMap = lam ? reliefLamina : reliefShingle;
+  M.shingle.bumpScale = lam ? 4 : 3;
+  M.shingle.color.setHex(s.roofColor); M.shingle.roughness = s.rough; M.shingle.metalness = s.metal;
+  M.shingle.needsUpdate = true;
+  M.wallExt.color.setHex(s.ext);
+  s.acc.forEach((c, k) => M.acc[k].color.setHex(c));
+  const b = document.getElementById('bC');
+  if (b) { b.textContent = 'Propuesta ' + (schemeIdx + 1) + '/' + SCHEMES.length; b.title = s.name + (revitStamp ? ' · modelo de Revit del ' + revitStamp : ''); }
+}
+let revitStamp = '';
+
+// Acabados con textura para la arquitectura exportada de Revit: (clase del elemento, material de Revit) -> material del recorrido.
+// Devuelve null para dejar el color propio de Revit (muebles y objetos CV3, auto).
+function pickRevit(e, matName) {
+  if (e.familia && e.familia.startsWith('CV3')) return null;
+  const n = matName || '';
+  switch (e.categoria) {
+    case 'Walls': return M.plaster;                       // despues se reparte en interior / exterior / acento
+    case 'Roofs': return n.startsWith('Roofing') ? M.shingle : M.soffit;
+    case 'Ceilings': return M.soffit;
+    case 'Toposolid': {
+      const terreno = n.toLowerCase();
+      return (terreno.includes('grass') || terreno.includes('sand') ||
+              terreno.includes('cesped') || terreno.includes('césped')) ? M.grass : M.retaining;
+    }   // CASA V5: el terreno es cesped aunque Revit use CV5_Cesped
+    case 'Floors': return n === 'Oak Flooring' ? M.wood : (n.includes('Precast Smooth') ? M.tile : M.concrete);
+    case 'Structural Columns': return M.column;
+    case 'Railings': case 'Top Rails': case 'Balusters': return M.metal;
+    case 'Windows': return (n === 'Glass' || /Vidrio|Vidro|Glass|Cristal/i.test(n)) ? M.glass : M.frame;   // CASA V8: BIB_Vidrio_Claro y '_ Vidro' tambien son vidrio
+    case 'Doors':
+      if (n === 'Material_vidrio' || /Vidrio|Glass|Cristal/i.test(n)) return M.glass;   // cualquier vidrio de puerta
+      if (/Hierro|Herraje/i.test(n)) return M.metal;
+      if (n === 'Material_madera' || n === 'Door - Panel') return M.doorWood;
+      if (n === 'Door - Frame' || n === 'Material_junta') return M.frame;
+      if (n.startsWith('Acero')) return M.chrome;
+      if (n.startsWith('Cerradura')) return M.metal;
+      return M.frameWhite;
+  }
+  return null;
+}
+
+// ---------- Texturas para muebles y objetos (CV3) ----------
+// Son texturas casi blancas: se multiplican por el color que trae cada material de Revit, asi el color no cambia.
+const TN = {
+  wood: tex(512, 0.9, (g, s) => {
+    g.fillStyle = '#f1ece4'; g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 150; i++) { g.strokeStyle = `rgba(70,40,15,${rnd(.05, .22)})`; g.lineWidth = rnd(.6, 2.2); const y = rnd(0, s); g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(s * .3, y + rnd(-7, 7), s * .65, y + rnd(-7, 7), s, y); g.stroke(); }
+    for (let i = 0; i < 5; i++) { const x = rnd(0, s), y = rnd(0, s); for (let r = 3; r < 16; r += 3) { g.strokeStyle = `rgba(60,30,10,${rnd(.08, .18)})`; g.beginPath(); g.ellipse(x, y, r * 2.2, r, 0, 0, 6.3); g.stroke(); } }
+  }),
+  fabric: tex(256, 0.12, (g, s) => {
+    g.fillStyle = '#efefef'; g.fillRect(0, 0, s, s);
+    const n = 32, w = s / n;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { g.fillStyle = (i + j) % 2 ? `rgba(0,0,0,${rnd(.08, .2)})` : `rgba(255,255,255,${rnd(.1, .3)})`; g.fillRect(i * w + 1, j * w + 1, w - 2, w - 2); }
+  }),
+  wicker: tex(256, 0.1, (g, s) => {
+    g.fillStyle = '#e9e2d4'; g.fillRect(0, 0, s, s);
+    const n = 8, w = s / n;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const hz = (i + j) % 2; g.fillStyle = `rgba(90,60,25,${rnd(.12, .3)})`; if (hz) g.fillRect(i * w, j * w + w * .15, w, w * .7); else g.fillRect(i * w + w * .15, j * w, w * .7, w); g.fillStyle = 'rgba(40,25,10,.45)'; g.fillRect(i * w, j * w, w, 2); g.fillRect(i * w, j * w, 2, w); }
+  }),
+  leaf: tex(256, 0.5, (g, s) => {
+    g.fillStyle = '#d9d9d9'; g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 900; i++) { g.fillStyle = Math.random() < .5 ? `rgba(0,0,0,${rnd(.1, .35)})` : `rgba(255,255,255,${rnd(.15, .5)})`; g.beginPath(); g.ellipse(rnd(0, s), rnd(0, s), rnd(3, 9), rnd(2, 5), rnd(0, 3.1), 0, 6.3); g.fill(); }
+  }),
+  stone: tex(512, 1.2, (g, s) => {
+    g.fillStyle = '#ececec'; g.fillRect(0, 0, s, s);
+    speckle(g, s, 26000, () => `rgba(${Math.random() < .5 ? '255,255,255' : '20,20,20'},${rnd(.05, .22)})`);
+    for (let i = 0; i < 14; i++) { g.strokeStyle = `rgba(255,255,255,${rnd(.1, .3)})`; g.lineWidth = rnd(.5, 1.6); let x = rnd(0, s), y = rnd(0, s); g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 6; k++) { x += rnd(-60, 60); y += rnd(-60, 60); g.lineTo(x, y); } g.stroke(); }
+  })
+};
+const TNB = { wood: relief(TN.wood), fabric: relief(TN.fabric), wicker: relief(TN.wicker), leaf: relief(TN.leaf), stone: relief(TN.stone) };
+const KIND = {
+  wood: { roughness: 0.45, bumpScale: 0.8 }, fabric: { roughness: 0.97, bumpScale: 1.6 }, wicker: { roughness: 0.85, bumpScale: 3 },
+  leaf: { roughness: 0.9, bumpScale: 2.5 }, stone: { roughness: 0.22, bumpScale: 0.3 }
+};
+const _hsl = { h: 0, s: 0, l: 0 };
+// Tipo de acabado de una pieza CV3 segun su familia, el nombre de su material y su color
+function cv3Kind(e, base) {
+  const fam = e.familia || '', name = base.name || '', all = fam + ' ' + name;
+  if (base.transparent) return null;
+  if (/_Espejo$/i.test(name) || (/Espejo/i.test(fam) && /Espejo|Vidrio|Cristal/i.test(name))) return 'mirror';
+  if (/Cromo|Acero|Metal|Tirador|Grifo/i.test(name) || /Grifo|Barra_toallero|Desague/i.test(fam)) return 'metal';
+  base.color.getHSL(_hsl);
+  const brown = _hsl.h > 0.03 && _hsl.h < 0.13 && _hsl.s > 0.2 && _hsl.l > 0.08 && _hsl.l < 0.72;
+  const green = _hsl.h > 0.18 && _hsl.h < 0.47 && _hsl.s > 0.18;
+  if (/Planta|Arbol|Arbusto|Seto|vegetal|Follaje|Palmera|Helecho/i.test(fam) && green) return 'leaf';
+  if (/Canasto|Mimbre|Cesto/i.test(all)) return 'wicker';
+  if (/Alfombra|Tapete|Felpudo|Cojin|Almohada|Edredon|Colchon|Cortina|Toalla|Manta|Abrigo|Bolso|Tela|Tapiz|Pantalla/i.test(all)) return 'fabric';
+  if (/Encimera|Piedra|Marmol|Granito/i.test(all)) return 'stone';
+  if (/Madera/i.test(name) || brown) return 'wood';
+  if (/Sofa|Silla|Banco|Cama|Puf|Sillon/i.test(fam) && !base.metalness) return 'fabric';
+  return null;
+}
+// Camioneta con sus materiales de Revit (auto_V8.json, de Texturas_Revit\cv8_auto_exportar.py).
+// Cada grupo trae el material con que Revit dibuja esa parte; aqui se le da el acabado de auto que corresponde.
+function carMaterial(g) {
+  const n = g.material || '', col = new THREE.Color().setRGB(...g.color.map(c => c / 255), THREE.SRGBColorSpace);
+  if (/Material car|Pintura|COLOR/i.test(n)) return P({ color: col, roughness: 0.38, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 0.8 });
+  if (/Steel|Acero|Cromad|Metal/i.test(n)) return S({ color: col, roughness: 0.42, metalness: 0.45, envMapIntensity: 0.8 });
+  if (/Caucho|Pneu|rubber/i.test(n)) return M.rubber;
+  if (/lanterna|Vermelh|red/i.test(n)) return M.carRed;
+  if (/Vidr|Glass|Material001/i.test(n) || g.transparencia > 0.3) return M.carGlass;
+  if (/fosco/i.test(n)) return S({ color: col, roughness: 0.85 });
+  if (/preto|black/i.test(n)) return S({ color: col, roughness: 0.35, metalness: 0.2 });
+  return S({ color: col, roughness: Math.max(0.1, 1 - (g.brillo || 0.3)) });
+}
+async function loadRevitCar(model) {
+  let data;
+  try { const r = await fetch('./auto_V8.json', { cache: 'no-store' }); if (!r.ok) return false; data = await r.json(); } catch (err) { return false; }
+  const obj = model.children.find(o => String(o.userData.revitId) === String(data.id));
+  if (!obj || !data.grupos?.length) return false;
+  for (const old of [...obj.children]) { obj.remove(old); old.geometry.dispose(); const k = colliders.indexOf(old); if (k >= 0) colliders.splice(k, 1); }
+  for (const g of data.grupos) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3)); geo.setIndex(g.idx);
+    geo.computeVertexNormals(); geo.computeBoundingSphere();
+    const mat = carMaterial(g); mat.side = THREE.DoubleSide;   // las caras del modelo importado no siempre miran hacia afuera
+    const item = new THREE.Mesh(geo, mat); item.name = obj.name + '_' + g.material;
+    item.userData = obj.userData; item.castShadow = true; item.receiveShadow = true;
+    obj.add(item); colliders.push(item);
+  }
+  return true;
+}
+// Auto: Revit lo exporta con un solo material. Se separa por zonas de la camioneta (coordenadas propias, en pies):
+// llantas y aros (circulos alrededor de los ejes, por fuera), luces traseras y delanteras, parrilla y bajos oscuros,
+// franja de ventanas en vidrio oscuro y el resto en pintura de carroceria.
+function carFinish(mesh) {
+  const g = mesh.geometry, p = g.attributes.position, idx = g.index.array, tri = idx.length / 3;
+  g.computeBoundingBox();
+  const bb = g.boundingBox, z0 = bb.min.z, hgt = bb.max.z - z0 || 1;
+  const xc = (bb.min.x + bb.max.x) / 2, halfW = (bb.max.x - bb.min.x) / 2, y0 = bb.min.y, len = bb.max.y - bb.min.y || 1;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), m = new THREE.Vector3();
+  const cen = new Float32Array(tri * 3), nz = new Float32Array(tri);
+  for (let t = 0; t < tri; t++) {
+    a.fromBufferAttribute(p, idx[t * 3]); b.fromBufferAttribute(p, idx[t * 3 + 1]); c.fromBufferAttribute(p, idx[t * 3 + 2]);
+    m.copy(a).add(b).add(c).multiplyScalar(1 / 3); cen[t * 3] = m.x; cen[t * 3 + 1] = m.y; cen[t * 3 + 2] = m.z;
+    n.subVectors(b, a).cross(c.sub(a)).normalize(); nz[t] = n.z;
+  }
+  // ejes: lo que toca el suelo por fuera se agrupa en adelante y atras
+  const R = 0.23 * hgt, ys = [];
+  for (let t = 0; t < tri; t++) if (cen[t * 3 + 2] - z0 < 0.06 * hgt && Math.abs(cen[t * 3] - xc) > halfW - 1.1) ys.push(cen[t * 3 + 1]);
+  ys.sort((u, v) => u - v);
+  const mid = y0 + len / 2, ejes = [];
+  for (const half of [ys.filter(v => v < mid), ys.filter(v => v >= mid)]) if (half.length) ejes.push(half.reduce((s, v) => s + v, 0) / half.length);
+  const cls = new Uint8Array(tri);
+  for (let t = 0; t < tri; t++) {
+    const x = cen[t * 3], y = cen[t * 3 + 1], z = cen[t * 3 + 2], zr = (z - z0) / hgt, yr = (y - y0) / len, dx = Math.abs(x - xc);
+    let k = 0;
+    let rueda = -1;
+    for (const ye of ejes) { const d = Math.hypot(y - ye, z - (z0 + R)); if (d < R * 1.04) rueda = d; }
+    if (rueda >= 0 && dx > halfW - 1.15) k = rueda < R * 0.6 ? 4 : 3;                       // aro / llanta
+    else if (yr < 0.04 && zr > 0.42 && zr < 0.68 && dx > halfW - 0.8) k = 5;                 // luces traseras
+    else if (yr > 0.965 && zr > 0.5 && zr < 0.6 && dx > halfW - 1.25 && dx < halfW - 0.2 && nz[t] < 0.6) k = 6;   // faros
+    else if (yr > 0.95 && zr > 0.28 && zr < 0.62) k = 2;                                       // parrilla
+    else if (zr < 0.2) k = 2;                                                                  // bajos y parachoques
+    else if (zr > 0.6 && zr < 0.92 && yr > 0.33 && yr < 0.82 && Math.abs(nz[t]) < 0.8) k = 1;  // ventanas
+    cls[t] = k;
+  }
+  const order = Array.from({ length: tri }, (_, i) => i).sort((i, j) => cls[i] - cls[j]);
+  const ni = new Uint32Array(tri * 3);
+  order.forEach((t, k) => { ni[k * 3] = idx[t * 3]; ni[k * 3 + 1] = idx[t * 3 + 1]; ni[k * 3 + 2] = idx[t * 3 + 2]; });
+  g.setIndex(new THREE.BufferAttribute(ni, 1)); g.clearGroups();
+  for (let k = 0; k < tri;) { const cl = cls[order[k]]; let e2 = k; while (e2 < tri && cls[order[e2]] === cl) e2++; g.addGroup(k * 3, (e2 - k) * 3, cl); k = e2; }
+  mesh.material = [M.carPaint, M.carGlass, M.carDark, M.rubber, M.carRim, M.carRed, M.carHead];
+}
+const cv3Cache = new Map();
+function cv3Finish(e, base) {
+  if (!(e.familia && e.familia.startsWith('CV3'))) return null;
+  const kind = cv3Kind(e, base);
+  if (!kind) return null;
+  const key = base.uuid + kind;
+  if (cv3Cache.has(key)) return cv3Cache.get(key);
+  const m = base.clone(); m.name = base.name; m.userData = base.userData;
+  if (kind === 'mirror') { m.color.setHex(0xe8eef0); m.metalness = 1; m.roughness = 0.03; m.envMapIntensity = 1.6; }
+  else if (kind === 'metal') { m.metalness = 0.9; m.roughness = Math.min(m.roughness, 0.28); }
+  else { m.map = TN[kind]; m.bumpMap = TNB[kind]; m.bumpScale = KIND[kind].bumpScale; m.roughness = KIND[kind].roughness; m.metalness = 0; m.userData = Object.assign({}, base.userData, { uv: true }); }
+  cv3Cache.set(key, m);
+  return m;
+}
+
+// Indices de material del auto (Tollota_corolla): asignados por posicion y tamano de cada grupo
+const CAR = { 3: 'chrome', 4: 'frameWhite', 5: 'frameWhite', 8: 'rubber', 10: 'chrome', 14: 'chrome',
+  16: 'carRed', 17: 'chrome', 18: 'chrome', 19: 'chrome', 22: 'carLight', 23: 'carPaint',
+  24: 'carSeat', 25: 'carPaint', 28: 'carGlass' };   // el resto: plastico oscuro
+
+// Regla: (nombre del elemento de Revit, indice de material del grupo) -> material
+function pick(name, idx) {
+  if (name.startsWith('Basic_Wall')) return M.plaster;
+  if (name.startsWith('Basic_Roof')) return idx === 1 ? M.shingle : M.soffit;
+  if (name.startsWith('Toposolid')) return idx === 1 ? M.grass : M.retaining;
+  if (name.startsWith('Floor_Standard_Timber')) return idx === 1 ? M.wood : M.concrete;
+  if (name.startsWith('Floor_Finish')) return M.tile;
+  if (name.startsWith('Floor')) return M.concrete;
+  if (name.startsWith('Concrete-Rectangular-Column')) return M.column;
+  if (name.startsWith('Railing') || name.startsWith('Top_Rail')) return M.metal;
+  if (name.startsWith('M_Fixed')) return idx === 0 ? M.glass : M.frame;
+  if (name.startsWith('M_Single-Flush')) return idx === 0 ? M.frameWhite : M.doorWood;
+  if (name.startsWith('Puerta')) return [M.frame, M.doorWood, M.glass, M.metal, M.chrome, M.chrome][idx] || M.doorWood;
+  if (name.startsWith('Tollota')) return M[CAR[idx]] || M.carDark;
+  return M.fallback;
+}
+
+// UV por proyeccion de caja, en metros, para que las texturas tengan escala real
+// En los techos (roof = true) la U se toma a lo largo del alero, para que las juntas de la lamina bajen por la pendiente
+function boxUV(geo, roof = false) {
+  const p = geo.attributes.position, n = geo.attributes.normal;
+  if (!n) return;
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i)), az = Math.abs(n.getZ(i));
+    let u, v;
+    if (az >= ax && az >= ay) { if (roof && ax > ay) { u = p.getY(i); v = p.getX(i); } else { u = p.getX(i); v = p.getY(i); } }
+    else if (ax >= ay) { u = p.getY(i); v = p.getZ(i); }
+    else { u = p.getX(i); v = p.getZ(i); }
+    uv[i * 2] = u * FT; uv[i * 2 + 1] = v * FT;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
+// ---------- Carga del modelo ----------
+const world = new THREE.Group();
+world.rotation.x = -Math.PI / 2;      // Z arriba (Revit) -> Y arriba (web)
+world.scale.setScalar(FT);            // pies -> metros
+scene.add(world);
+const colliders = [];const walkingFloors=[];
+
+async function loadCurrentRevit() {
+  const data = await new Promise((resolve, reject) => {
+    const open = indexedDB.open('casa-v6-protegida', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('modelo');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('modelo', 'readwrite');
+      const store = tx.objectStore('modelo');
+      const get = store.get('actual');
+      get.onerror = () => reject(get.error);
+      get.onsuccess = () => {
+        const bytes = get.result;
+        store.delete('actual');
+        if (!bytes) {
+          location.replace('./');
+          reject(new Error('Vuelve a ingresar la contraseña.'));
+          return;
+        }
+        try {
+          resolve(JSON.parse(new TextDecoder().decode(bytes)));
+        } catch (error) {
+          reject(new Error('No se pudo abrir el modelo protegido.', {cause: error}));
+        }
+      };
+      tx.oncomplete = () => db.close();
+    };
+  });
+  const model = new THREE.Group(); model.name = 'CASA V3 · Revit';
+  const materials = new Map();
+  const extraMaterials=await fetch("./materiales_realismo.json").then(r=>r.json());
+  const textureCache = new Map();
+  async function texture(info, isColor) {
+    if (!info) return null;
+    const key = JSON.stringify([info,isColor]);
+    if (!textureCache.has(key)) textureCache.set(key, (async () => {
+      const t = await new THREE.TextureLoader().loadAsync(encodeURI(info.url));
+      t.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(1/info.escala_m[0],1/info.escala_m[1]);
+      t.rotation = THREE.MathUtils.degToRad(info.angulo || 0);
+      t.anisotropy = Math.min(8,renderer.capabilities.getMaxAnisotropy());
+      return t;
+    })());
+    return textureCache.get(key);
+  }
+  document.getElementById('load').textContent = 'Cargando materiales y texturas de Revit…';
+  await Promise.all(Object.entries(data.materiales).map(async ([id,m]) => {
+    const color = new THREE.Color().setRGB(...m.color.map(c => c / 255), THREE.SRGBColorSpace);
+    const opacity = 1-m.transparencia/100;
+    const [map,bumpMap] = await Promise.all([texture(m.imagen,true),texture(m.relieve,false)]);
+    const material = new THREE.MeshPhysicalMaterial({color,map,bumpMap,
+      bumpScale: Math.min(.01,Math.abs(m.intensidad_relieve || 0)*.003),
+      roughness:Math.max(.025,1-m.brillo),metalness:m.metal ? .85 : 0,
+      transparent:opacity<1,opacity,depthWrite:opacity>=1,side:THREE.DoubleSide});
+    if(m.nombre==='BIB_EspejoSol_Espejo'){material.color.setHex(0xe8eef0);material.metalness=1;material.roughness=.03;}
+    material.name=m.nombre;material.userData={ghost:opacity<.5,aparienciaRevit:!!m.apariencia_revit};
+    await finishMaterial(material,extraMaterials[id],texture);
+    materials.set(id,material);
+  }));
+  const floors = [], terrain = [], cv3Ids = new Set(); let triangleCount = 0;
+  for (const e of data.elementos) {
+    const object = new THREE.Group(); object.name = e.nombre;
+    object.userData = {revitId: e.id, familia: e.familia, tipo: e.tipo, categoria: e.categoria, clase: e.clase};
+    for (const mesh of e.mallas) {
+      let geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(mesh.pos, 3)); geo.setIndex(mesh.idx);
+      geo.computeVertexNormals(); geo.computeBoundingSphere();
+      const base = materials.get(mesh.material);
+      const acabadoTerreno = e.categoria === 'Toposolid' ? pickRevit(e, base.name) : null;
+      const finish = acabadoTerreno || (base.userData.aparienciaRevit ? base : pickRevit(e, base.name) || cv3Finish(e, base));
+      geo=softenFurniture(geo,e,finish||base);
+      if ((finish || base).map || (finish || base).normalMap || (finish || base).bumpMap || e.clase === 'FootPrintRoof') boxUV(geo, e.categoria === 'Roofs');   // UV en metros para las texturas
+      if (/^BIB_(Recibidor_Azulejo_|EspejoSol_Fleco)/.test(base.name) && geo.attributes.uv) {   // imagen unica: empieza en la esquina de la pieza
+        geo.computeBoundingBox(); const bx = geo.boundingBox, U = geo.attributes.uv; for (let i = 0; i < U.count; i++) U.setXY(i, U.getX(i) - bx.min.x * FT, U.getY(i) - bx.min.z * FT);
+      }
+      const item = new THREE.Mesh(geo, finish || base); item.name = e.nombre + '_' + e.id;
+      if (e.categoria === 'Entourage') carFinish(item);
+      item.userData = object.userData; item.castShadow = !item.material.transparent && !item.material.userData?.ghost; item.receiveShadow = true;
+      object.add(item); colliders.push(item);if(['Floors','Toposolid'].includes(e.categoria))walkingFloors.push(item); triangleCount += mesh.idx.length / 3;
+    }
+    model.add(object);
+    if (e.clase === 'Floor') floors.push(object);
+    if (e.clase === 'Toposolid') terrain.push(object);
+    if (e.familia?.startsWith('CV3')) cv3Ids.add(e.id);
+  }
+  if (cv3Ids.size !== data.ejemplares_cv3) throw new Error('La exportación de familias está incompleta');
+  await loadRevitCar(model);   // camioneta con sus materiales de Revit
+  world.add(model); world.updateMatrixWorld(true);
+  // Las mallas de Revit no garantizan el sentido de las caras: los acabados se ven por ambos lados
+  for (const m of Object.values(M).flat()) m.side = THREE.DoubleSide;
+  // Pintura: cada cara de muro segun mire al interior, al exterior o sea muro de acento. Propuesta 2 por defecto.
+  revitStamp = new Date(data.fecha).toLocaleString('es-EC',{dateStyle:'short',timeStyle:'short'});
+  const originals = new Map([...materials.values()].map(m=>[m,{color:m.color.clone(),map:m.map,bumpMap:m.bumpMap,bumpScale:m.bumpScale,roughness:m.roughness,metalness:m.metalness}]));
+  let viewerFinish = -1;
+  const finishButton=document.getElementById('bC');
+  function selectFinish(index) {
+    viewerFinish=index;
+    for(const [m,original] of originals){m.color.copy(original.color);for(const k of ['map','bumpMap','bumpScale','roughness','metalness'])m[k]=original[k];m.needsUpdate=true;}
+    if(index<0){finishButton.textContent='Acabados Revit';finishButton.title='Modelo actualizado: '+revitStamp;}
+    else{
+      applyScheme(index);const s=SCHEMES[index];
+      for(const m of materials.values()){
+        if(m.name.includes('Pintura_Exterior'))m.color.setHex(s.ext);
+        if(m.name.includes('Pintura_Interior'))m.color.setHex(0xf6f1e7);
+        const a=['Sala','Dormitorio_principal','Dormitorio_2','Dormitorio_3'].findIndex(n=>m.name.includes('Pintura_Acento')&&m.name.endsWith(n));
+        if(a>=0)m.color.setHex(s.acc[a]);
+        if(m.name==='CASA_V3_Techo_Lamina_Terracota'){
+          m.color.setHex(s.roofColor);m.map=s.roof==='lamina'?T.lamina:T.shingle;
+          m.bumpMap=s.roof==='lamina'?reliefLamina:reliefShingle;m.bumpScale=.003;m.roughness=s.rough;m.metalness=s.metal;m.needsUpdate=true;
+        }
+      }
+    }
+    renderer.shadowMap.needsUpdate=true;
+  }
+  selectFinish(-1);
+  finishButton.onclick=()=>selectFinish(viewerFinish===2?-1:viewerFinish+1);
+  const floorBoxes = floors.map(o => new THREE.Box3().setFromObject(o));
+  const groundFloors = floorBoxes.filter(b => Math.abs(b.max.y - .30) < .03);   // CASA V8: piso interior +0,30
+  const candidates = groundFloors.length ? groundFloors : floorBoxes;
+  candidates.sort((a,b) => (b.max.x-b.min.x)*(b.max.z-b.min.z) - (a.max.x-a.min.x)*(a.max.z-a.min.z));
+  const ref = candidates[0] || new THREE.Box3().setFromObject(world);
+  ref.getCenter(center); const size = ref.getSize(new THREE.Vector3());
+  radius = Math.max(size.x,size.z) * .5; floorY = ref.max.y; center.y = floorY + 1.4;
+  lawnY = terrain.length ? Math.min(...terrain.map(o => new THREE.Box3().setFromObject(o).min.y)) : ref.min.y;
+  scene.fog = new THREE.Fog(0xd3e0ea, radius * 8, 900);
+  const sc = sun.shadow.camera, r = radius * 2.2;
+  sc.left=-r; sc.right=r; sc.top=r; sc.bottom=-r; sc.near=1; sc.far=radius*10; sc.updateProjectionMatrix();
+  updateWindowLights=windowLighting(scene,model,center); updateMirrors=roomMirrors(scene,model);
+  renderer.shadowMap.autoUpdate=false; setHour(10); buildTour(); syncUI();
+  window.__realismo=realismStats;renderer.domElement.dataset.realismo=JSON.stringify(realismStats);
+  document.getElementById('load').style.opacity=0;
+  setTimeout(() => document.getElementById('load')?.remove(), 700);
+  window.__ready=true;
+  window.__app={THREE,renderer,scene,camera,world,M,sun,hemi,lookFrom,at,setMode:(m)=>setMode(m),center};
+  window.__revitSync={fecha:data.fecha,elementos:data.elementos.length,materiales:materials.size,familiasCV3:data.familias_cv3,objetosCV3:cv3Ids.size,triangulos:triangleCount,errores:data.errores};
+}
+loadCurrentRevit().catch(e => {
+  window.__loadError=String(e); console.error(e);
+  document.getElementById('load').textContent='No se pudo cargar el modelo actualizado: '+e.message;
+});
+
+
+function mergeStatic(group) {
+  group.updateMatrixWorld(true);
+  const byMat = new Map();
+  group.traverse(o => {
+    if (!o.isMesh || Array.isArray(o.material)) return;
+    if (!byMat.has(o.material)) byMat.set(o.material, []);
+    byMat.get(o.material).push(o);
+  });
+  for (const [mat, meshes] of byMat) {
+    if (meshes.length < 2) continue;
+    // todas sin indice, para poder mezclar cajas, cilindros y esferas facetadas
+    const merged = mergeGeometries(meshes.map(o => (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld)), false);
+    if (!merged) continue;                     // geometrias incompatibles: se dejan como estaban
+    meshes.forEach(o => { o.parent.remove(o); o.geometry.dispose(); });
+    const m = new THREE.Mesh(merged, mat);
+    m.castShadow = !mat.transparent; m.receiveShadow = true;
+    group.add(m);
+  }
+}
+
+function topTerrainMin(mesh) {
+  // Altura mas baja de la cara superior del terreno (grupo con indice de material 1)
+  const p = mesh.geometry.attributes.position, v = new THREE.Vector3();
+  let min = Infinity;
+  mesh.geometry.groups.filter(g => g.materialIndex === 1).forEach(g => {
+    for (let i = g.start; i < g.start + g.count; i++) { v.fromBufferAttribute(p, i); mesh.localToWorld(v); min = Math.min(min, v.y); }
+  });
+  return isFinite(min) ? min : 0;
+}
+
+M.glass.transmission=0;M.glass.clearcoat=1;M.glass.clearcoatRoughness=.08;M.glass.opacity=.18;M.glass.transparent=true;M.glass.depthWrite=false;M.glass.ior=1.5;M.glass.thickness=0;M.glass.userData.ghost=true;M.glass.envMapIntensity=.65;
+// ---------- Camara: mirar arrastrando + teclado ----------
+let yaw = 0, pitch = 0, mode = 'tour', walk = true;
+const keys = {};
+const el = renderer.domElement;
+let mobileMoveX = 0, mobileMoveY = 0, stickPointer = null;
+let dragging = false, lx = 0, ly = 0;
+let tapX = 0, tapY = 0, tapT = 0;
+el.addEventListener('pointerdown', e => { dragging = true; lx = tapX = e.clientX; ly = tapY = e.clientY; tapT = performance.now(); el.setPointerCapture(e.pointerId); });
+el.addEventListener('pointerup', e => {
+  dragging = false;
+  // un toque corto en el recorrido lo pausa o lo sigue (no lo reinicia)
+  if (mode === 'tour' && Math.hypot(e.clientX - tapX, e.clientY - tapY) < 12 && performance.now() - tapT < 450) { tourPaused = !tourPaused; tourSnap = true; updateTour(0); }
+});
+el.addEventListener('pointermove', e => {
+  if (!dragging || (mode === 'tour' && !tourPaused)) return;
+  yaw -= (e.clientX - lx) * 0.0032; pitch -= (e.clientY - ly) * 0.0032;
+  pitch = Math.max(-1.45, Math.min(1.45, pitch)); lx = e.clientX; ly = e.clientY;
+});
+el.addEventListener('wheel', e => {
+  if (mode === 'tour') setMode('free');
+  camera.position.addScaledVector(new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), -Math.sign(e.deltaY) * 0.35);
+}, { passive: true });
+const mobileStick = document.getElementById('mobileStick');
+const mobileKnob = document.getElementById('mobileKnob');
+function updateMobileStick(e) {
+  const r = mobileStick.getBoundingClientRect(), limit = 42;
+  let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+  const d = Math.hypot(dx, dy);
+  if (d > limit) { dx *= limit / d; dy *= limit / d; }
+  mobileMoveX = dx / limit; mobileMoveY = dy / limit;
+  mobileKnob.style.transform = `translate(${dx}px,${dy}px)`;
+}
+function releaseMobileStick(e) {
+  if (stickPointer !== null && (!e || e.pointerId === stickPointer)) {
+    stickPointer = null; mobileMoveX = mobileMoveY = 0; mobileKnob.style.transform = '';
+  }
+}
+mobileStick.addEventListener('pointerdown', e => {
+  e.preventDefault(); e.stopPropagation(); stickPointer = e.pointerId;
+  mobileStick.setPointerCapture(e.pointerId); updateMobileStick(e);
+  if (mode === 'tour') setMode('free');
+});
+mobileStick.addEventListener('pointermove', e => { if (e.pointerId === stickPointer) updateMobileStick(e); });
+mobileStick.addEventListener('pointerup', releaseMobileStick);
+mobileStick.addEventListener('pointercancel', releaseMobileStick);
+const MOVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (MOVE.includes(e.code)) { e.preventDefault(); if (mode === 'tour') setMode('free'); }
+  if (e.code === 'KeyF') { walk = !walk; syncUI(); }
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+
+function lookFrom(pos, target) {
+  camera.position.copy(pos);
+  const d = target.clone().sub(pos);
+  yaw = Math.atan2(-d.x, -d.z);
+  pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
+}
+function setMode(m) { mode = m; syncUI(); }
+function syncUI() {
+  document.getElementById('bTour').classList.toggle('on', mode === 'tour');
+  document.getElementById('bTour').textContent = mode === 'tour' ? 'Detener recorrido' : (tourTime > 0 ? 'Seguir recorrido' : 'Recorrido automático');
+  const fd = document.getElementById('fade'); if (fd && mode !== 'tour') fd.style.opacity = 0;
+  if (mode !== 'tour') { tourPaused = false; tourDoors.forEach(d => { d.o.visible = true; }); }
+  window.__touring = mode === 'tour'; fitCameraToScreen();
+  document.body.classList.toggle('touring', mode === 'tour');
+  const b = document.getElementById('bWalk');
+  b.textContent = walk ? 'Caminar' : 'Volar';
+  b.classList.toggle('on', mode === 'free');
+}
+const at = (dx, h, dz) => new THREE.Vector3(center.x + dx * radius, floorY + h, center.z + dz * radius);
+document.getElementById('bTour').onclick = () => { if (mode === 'tour') { setMode('free'); return; } tourPaused = false; tourSnap = true; setMode('tour'); updateTour(0); };
+document.getElementById('bWalk').onclick = () => { if (mode === 'free') walk = !walk; setMode('free'); };
+document.getElementById('bAir').onclick = () => { walk = false; setMode('free'); lookFrom(at(1.5, radius * 1.6, 1.9), center); };
+document.getElementById('bFront').onclick = () => { walk = false; setMode('free'); lookFrom(at(0.35, 1.9, 2.3), center); };
+document.getElementById('bIn').onclick = () => { walk = true; setMode('free'); lookFrom(new THREE.Vector3(261.8, floorY + EYE, 164.9), new THREE.Vector3(261.8, 1.2, 161.4)); };
+document.getElementById('hour').oninput = e => setHour(parseFloat(e.target.value));
+
+const ROOM_STOPS=[   // CASA V8
+ ['Sala',260.3,161.9,258.2,164.6],['Comedor',258.5,160.5,259.8,158.6],['Cocina',258.5,159.8,255.6,157.6],
+ ['Entrada',261.8,164.9,261.8,161.4],['Pasillo',261.85,160.9,261.85,159.2],['Dormitorio principal',261.8,158.5,263.8,157.6],
+ ['Walk-in closet',261.75,154.35,263.8,154.3],['Baño principal',264.45,155.1,265.4,154.0],['Baño 2',264.05,163.7,265.6,163.6],
+ ['Dormitorio 2',262.95,162.1,264.6,161.0],['Dormitorio 3',262.95,164.9,264.5,166.4],['Lavandería',260.0,155.2,260.7,154.2],
+ ['Terraza y BBQ',256.5,156.2,251.7,154.6],['Porche',261.8,167.3,258.0,167.6],['Cochera',254.8,170.5,254.8,163.0]
+];
+const roomSelect=document.getElementById('bRoom');
+ROOM_STOPS.forEach((r,i)=>{const o=document.createElement('option');o.value=i;o.textContent=r[0];roomSelect.append(o)});
+roomSelect.onchange=()=>{if(roomSelect.value==='')return;const [name,x,z,tx,tz]=ROOM_STOPS[Number(roomSelect.value)];walk=true;setMode('free');lookFrom(new THREE.Vector3(x,floorY+EYE,z),new THREE.Vector3(tx,floorY+1.25,tz));};
+
+// ---------- Recorrido automatico: una caminata continua por toda la casa ----------
+// Cada punto: nombre, posicion [x, altura de ojos sobre el piso, z] y a donde mira la camara (z = -Y de Revit, en m).
+// La camara camina por una curva suave que pasa por el centro de las puertas. Solo hay fundido al salir a la terraza
+// y al volver a empezar. Tocar la pantalla pausa o sigue. Las puertas cerradas se ocultan cuando la camara pasa por ellas.
+let tourTime = 0, tourIndex = '', tourPaused = false, TOUR_SECONDS = 0, tourDoors = [], tourSnap = true;
+const W = (name, x, y, z, tx, ty, tz, cut = false) => ({ name, p: [x, y, z], t: [tx, ty, tz], cut });
+const TOUR_PATH = [   // CASA V8
+  W('La casa', 238, 15, 186, 259, 1, 161, true),
+  W('La casa', 246, 12, 184, 259.5, 1, 161),
+  W('Fachada', 261.8, 8, 183, 260.5, 1, 165),
+  W('Fachada', 261.8, 4.2, 176, 261.2, 1.6, 165.5),
+  W('Ingreso', 261.8, 1.65, 169.8, 261.8, 1.5, 164),
+  W('Porche', 261.8, 1.62, 167.2, 261.8, 1.4, 162),
+  W('Entrada', 261.8, 1.62, 164.9, 261.8, 1.3, 161.4),
+  W('Recibidor', 261.8, 1.62, 162.6, 258.5, 1.2, 163.2),
+  W('Sala', 260.5, 1.62, 162.1, 258.2, 1.0, 164.4),
+  W('Comedor', 258.5, 1.62, 160.6, 259.8, 0.9, 158.6),
+  W('Cocina', 258.45, 1.62, 159.9, 255.6, 1.0, 157.6),
+  W('Cocina', 256.3, 1.62, 160.2, 256.4, 1.0, 157.2),
+  W('Comedor', 258.5, 1.62, 160.8, 260.0, 1.0, 159.0),
+  W('Pasillo', 260.6, 1.62, 160.7, 262.2, 1.4, 160.7),
+  W('Pasillo', 261.85, 1.62, 160.5, 261.85, 1.3, 157.5),
+  W('Dormitorio principal', 261.85, 1.62, 158.3, 263.8, 1.0, 157.6),
+  W('Dormitorio principal', 262.3, 1.62, 156.5, 265.0, 1.1, 157.6),
+  W('Dormitorio principal', 261.73, 1.62, 156.3, 261.8, 1.3, 154.0),
+  W('Walk-in closet', 261.73, 1.62, 154.8, 262.6, 1.3, 154.3),
+  W('Walk-in closet', 262.3, 1.62, 154.35, 264.2, 1.3, 154.3),
+  W('Baño principal', 264.4, 1.62, 154.45, 265.4, 1.0, 154.3),
+  W('Walk-in closet', 262.3, 1.62, 154.35, 261.8, 1.3, 156.5),
+  W('Walk-in closet', 261.73, 1.62, 154.8, 261.8, 1.3, 157.5),
+  W('Dormitorio principal', 261.75, 1.62, 156.4, 261.85, 1.4, 160.0),
+  W('Pasillo', 261.85, 1.62, 160.6, 260.0, 1.3, 161.0),
+  W('Comedor', 260.4, 1.62, 160.8, 260.8, 1.3, 163.0),
+  W('Recibidor', 260.5, 1.62, 162.1, 262.4, 1.3, 163.0),
+  W('Recibidor', 261.8, 1.62, 163.0, 263.4, 1.3, 163.2),
+  W('Pasillo', 262.95, 1.62, 163.15, 263.0, 1.2, 161.5),
+  W('Dormitorio 2', 262.95, 1.62, 161.9, 264.6, 1.0, 161.0),
+  W('Pasillo', 262.95, 1.62, 163.1, 264.2, 1.2, 163.2),
+  W('Baño 2', 263.25, 1.62, 163.77, 265.6, 1.0, 163.75),
+  W('Baño 2', 264.05, 1.62, 163.77, 265.6, 1.0, 163.4),
+  W('Pasillo', 263.1, 1.62, 163.75, 263.0, 1.2, 165.5),
+  W('Pasillo', 262.95, 1.62, 163.2, 263.0, 1.2, 165.5),
+  W('Dormitorio 3', 262.95, 1.62, 164.8, 264.5, 0.9, 166.4),
+  W('Pasillo', 262.95, 1.62, 163.2, 261.0, 1.3, 163.0),
+  W('Recibidor', 261.8, 1.62, 163.0, 259.5, 1.2, 162.0),
+  W('Sala', 260.5, 1.62, 162.0, 259.0, 1.2, 160.0),
+  W('Comedor', 259.6, 1.62, 160.9, 258.0, 1.2, 158.0),
+  W('Comedor', 258.6, 1.62, 160.5, 258.5, 1.3, 156.0),
+  W('Terraza', 258.45, 1.65, 156.1, 253.5, 1.2, 154.6, true),
+  W('BBQ', 255.0, 1.65, 156.1, 251.7, 1.25, 154.6),
+  W('BBQ', 254.2, 1.65, 156.1, 251.7, 1.1, 154.2),
+  W('Vista aérea', 248, 6, 149, 258, 1, 160),
+  W('Vista aérea', 250, 17, 140, 259, 1, 160.5),
+  W('Vista aérea', 273, 20, 143, 259, 1, 160.5),
+  W('Vista aérea', 279, 20, 166, 259, 1, 160.5),
+  W('Vista aérea', 262, 22, 186, 259, 1, 160.5)
+];
+const FADE = 0.7, HOLD_IN = 1.0, HOLD_OUT = 1.2, WALK = 0.6, FLY = 3.5;
+const tourPos = new THREE.Vector3(), tourTarget = new THREE.Vector3(), tourWant = new THREE.Vector3(), _ta = new THREE.Vector3(), _tb = new THREE.Vector3();
+const tourStatus = document.getElementById('tourStatus'), fadeEl = document.getElementById('fade');
+const shotVec = (v, out) => out.set(v[0], floorY + v[1], v[2]);
+const smooth = (v) => v * v * (3 - 2 * v);
+let TOUR_LINE = [];   // tramos: espera con fundido al empezar, caminata punto a punto, espera con fundido al terminar
+function buildTour() {
+  // tramos continuos separados por los cortes
+  const legs = [];
+  TOUR_PATH.forEach((w, i) => { if (w.cut || !legs.length) legs.push([]); legs[legs.length - 1].push(w); });
+  TOUR_LINE = [];
+  for (const pts of legs) {
+    const curve = new THREE.CatmullRomCurve3(pts.map(w => shotVec(w.p, new THREE.Vector3())), false, 'centripetal');
+    TOUR_LINE.push({ kind: 'in', pts, curve, dur: HOLD_IN });
+    for (let k = 0; k < pts.length - 1; k++) {
+      const a = shotVec(pts[k].p, _ta), b = shotVec(pts[k + 1].p, _tb);
+      const flying = pts[k].p[1] > 3 || pts[k + 1].p[1] > 3;
+      const da = new THREE.Vector3().fromArray(pts[k].t).sub(new THREE.Vector3().fromArray(pts[k].p)).setY(0).normalize();
+      const db = new THREE.Vector3().fromArray(pts[k + 1].t).sub(new THREE.Vector3().fromArray(pts[k + 1].p)).setY(0).normalize();
+      const turn = Math.acos(Math.max(-1, Math.min(1, da.dot(db)))) * 180 / Math.PI;
+      TOUR_LINE.push({ kind: 'move', pts, curve, k, dur: Math.max(2.2, a.distanceTo(b) / (flying ? FLY : WALK), turn / 32) });
+    }
+    TOUR_LINE.push({ kind: 'out', pts, curve, dur: HOLD_OUT });
+  }
+  TOUR_SECONDS = TOUR_LINE.reduce((s, e) => s + e.dur, 0);
+  tourDoors = [];
+  world.traverse(o => {
+    if (!o.userData || o.userData.categoria !== 'Doors' || (o.parent && o.parent.userData && o.parent.userData.categoria === 'Doors')) return;
+    const b = new THREE.Box3().setFromObject(o);
+    if (!b.isEmpty()) tourDoors.push({ o, b });
+  });
+  tourTime = 0; tourIndex = ''; tourSnap = true; updateTour(0);
+}
+function showDoors(near) {
+  for (const d of tourDoors) {
+    const dx = Math.max(d.b.min.x - near.x, 0, near.x - d.b.max.x), dz = Math.max(d.b.min.z - near.z, 0, near.z - d.b.max.z);
+    d.o.visible = !(mode === 'tour' && Math.hypot(dx, dz) < 1.1 && near.y < floorY + 3);
+  }
+}
+function updateTour(dt) {
+  if (!TOUR_LINE.length || tourFrozen) return;
+  if (tourPaused) dt = 0;
+  tourTime = (tourTime + dt) % TOUR_SECONDS;
+  let elapsed = 0, i = 0;
+  while (i < TOUR_LINE.length - 1 && tourTime >= elapsed + TOUR_LINE[i].dur) elapsed += TOUR_LINE[i++].dur;
+  const e = TOUR_LINE[i], local = tourTime - elapsed, u = Math.min(1, local / e.dur), n = e.pts.length;
+  let w0, w1, f, o = 0;
+  if (e.kind === 'in') { tourPos.copy(e.curve.getPoint(0)); w0 = w1 = e.pts[0]; f = 0; o = 1 - Math.min(1, local / FADE); }
+  else if (e.kind === 'out') { tourPos.copy(e.curve.getPoint(1)); w0 = w1 = e.pts[n - 1]; f = 0; o = Math.max(0, 1 - (e.dur - local) / FADE); }
+  else {
+    // arranca y termina suave en los extremos del tramo; en medio, paso constante
+    let v = u;
+    if (n === 2) v = smooth(u);
+    else if (e.k === 0) v = 1 - Math.cos(u * Math.PI / 2);
+    else if (e.k === n - 2) v = Math.sin(u * Math.PI / 2);
+    tourPos.copy(e.curve.getPoint((e.k + v) / (n - 1)));
+    w0 = e.pts[e.k]; w1 = e.pts[e.k + 1]; f = smooth(u);
+  }
+  tourWant.lerpVectors(shotVec(w0.t, _ta), shotVec(w1.t, _tb), f);
+  if (tourSnap || e.kind === 'in') { tourTarget.copy(tourWant); tourSnap = false; }
+  else tourTarget.lerp(tourWant, 1 - Math.exp(-dt * 3));
+  if (!tourPaused) lookFrom(tourPos, tourTarget);
+  showDoors(tourPos);
+  if (fadeEl) fadeEl.style.opacity = o.toFixed(3);
+  const name = tourPaused ? 'En pausa · toca la pantalla para seguir' : `Recorrido · ${(f > 0.5 ? w1 : w0).name}`;
+  if (tourIndex !== name) { tourIndex = name; tourStatus.textContent = name; }
+}
+// prueba: saltar al punto del recorrido que tiene ese nombre (window.__tourIr('Cocina'))
+let tourFrozen = false;   // solo para pruebas: deja la camara quieta en un punto
+window.__tourIr = (name, quieto = false, n = 1) => { let t = 0; for (const e of TOUR_LINE) { if (e.kind === 'move' && e.pts[e.k + 1].name === name && --n === 0) { tourFrozen = false; tourTime = t + e.dur * 0.9; tourSnap = true; updateTour(0); tourFrozen = quieto; return name; } t += e.dur; } return null; };
+
+// ---------- Bucle ----------
+const ray = new THREE.Raycaster();
+const DOWN = new THREE.Vector3(0, -1, 0);
+const clock = new THREE.Clock();
+const fwd = new THREE.Vector3(), right = new THREE.Vector3(), tmp = new THREE.Vector3();
+function solid(h) {
+  const m = h.object.material;
+  const mat = Array.isArray(m) ? m[h.face ? h.face.materialIndex : 0] : m;
+  return !(mat && mat.userData.ghost);
+}
+function tick() {
+  const rawDt = clock.getDelta(), dt = Math.min(rawDt, 0.05);   // el recorrido usa el tiempo real (rawDt): igual de rapido en celulares lentos
+  if (window.__ready) {
+    if (mode === 'tour') {
+      updateTour(Math.min(rawDt, 0.5));
+    } else {
+      const sp = (keys.ShiftLeft || keys.ShiftRight ? 3.5 : 1.4) * dt;
+      fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw)); right.set(Math.cos(yaw), 0, -Math.sin(yaw));
+      tmp.set(0, 0, 0);
+      if (keys.KeyW || keys.ArrowUp) tmp.add(fwd);
+      if (keys.KeyS || keys.ArrowDown) tmp.sub(fwd);
+      if (keys.KeyD || keys.ArrowRight) tmp.add(right);
+      if (keys.KeyA || keys.ArrowLeft) tmp.sub(right);
+      if (mobileMoveY) tmp.addScaledVector(fwd, -mobileMoveY);
+      if (mobileMoveX) tmp.addScaledVector(right, mobileMoveX);
+      if (tmp.lengthSq() > 0) camera.position.addScaledVector(tmp.normalize(), sp);
+      if (walk) {
+        // Seguir el suelo: rayo hacia abajo desde la altura de la cabeza
+        ray.set(tmp.copy(camera.position).setY(camera.position.y + 0.2), DOWN); ray.far = 40;
+        const hit = ray.intersectObjects(walkingFloors, false).find(solid);
+        const target = (hit ? hit.point.y : lawnY) + EYE;
+        camera.position.y += (target - camera.position.y) * Math.min(1, dt * 8);
+      } else {
+        if (keys.KeyE) camera.position.y += sp;
+        if (keys.KeyQ) camera.position.y -= sp;
+      }
+    }
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  }
+  if(window.__ready){updateWindowLights(camera,currentHour);updateMirrors(camera,hq);}
+  if (composer && hq) composer.render(); else renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+
+// ---------- Oclusion ambiental (sombras de contacto en esquinas y bajo los muebles) ----------
+// Si el navegador o la tarjeta grafica no lo soportan, el recorrido sigue funcionando sin este efecto.
+// Cuesta rendimiento, asi que arranca apagado en tarjetas graficas integradas; el boton "Calidad alta" lo cambia.
+let composer = null, hq = true;
+{
+  const gl = renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  const gpu = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
+  if (/Intel|UHD|Iris|Radeon\(TM\) Graphics|SwiftShader|llvmpipe/i.test(gpu) || matchMedia('(pointer:coarse)').matches || innerWidth < 700) hq = false;
+  if(localStorage.getItem('cv3-quality'))hq=localStorage.getItem('cv3-quality')==='high';
+
+  const bQ = document.getElementById('bQ');
+  bQ.classList.toggle('on', hq); bQ.setAttribute('aria-pressed',String(hq));
+  bQ.onclick = () => { hq = !hq;localStorage.setItem('cv3-quality',hq?'high':'light'); bQ.classList.toggle('on', hq); bQ.setAttribute('aria-pressed',String(hq)); };
+}
+(async () => {
+  try {
+    const { EffectComposer } = await import('three/addons/postprocessing/EffectComposer.js');
+    const { RenderPass } = await import('three/addons/postprocessing/RenderPass.js');
+    const { GTAOPass } = await import('three/addons/postprocessing/GTAOPass.js');
+    const { OutputPass } = await import('three/addons/postprocessing/OutputPass.js');
+    const c = new EffectComposer(renderer);
+    c.renderTarget1.samples = 4; c.renderTarget2.samples = 4;     // suavizado de bordes
+    c.addPass(new RenderPass(scene, camera));
+    const ao = new GTAOPass(scene, camera, innerWidth, innerHeight);
+    ao.updateGtaoMaterial({ radius: 0.3, distanceExponent: 1.5, thickness: .35, scale: 1.0, samples: 12 });
+    ao.blendIntensity = 0.55;
+    c.addPass(ao);
+    c.addPass(new OutputPass());
+    composer = c;
+    window.__ao = ao; window.__composer = c;
+  } catch (e) { console.warn('Oclusion ambiental no disponible:', e); }
+})();
+tick();
+
+addEventListener('resize', () => {
+  fitCameraToScreen();
+  renderer.setSize(innerWidth, innerHeight);
+  if (composer) composer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
+
+
+
+
+
