@@ -55,14 +55,14 @@
       event.preventDefault();
       button.disabled=true; msg.textContent='Abriendo el modelo…';
       try{
-        const packed=new Uint8Array(await fetch('./modelo_revit_V8.enc',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error('No se encontró el recorrido.');return r.arrayBuffer()}));
+        const packed=new Uint8Array(await fetch('./modelo_revit_V6.enc',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error('No se encontró el recorrido.');return r.arrayBuffer()}));
         const salt=packed.slice(0,16),iv=packed.slice(16,28),cipher=packed.slice(28);
         const baseKey=await crypto.subtle.importKey('raw',new TextEncoder().encode(password.value),'PBKDF2',false,['deriveKey']);
         const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:ITERATIONS,hash:'SHA-256'},baseKey,{name:'AES-GCM',length:256},false,['decrypt']);
         const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv},key,cipher);
         JSON.parse(new TextDecoder().decode(plain));
         await saveModel(plain);
-        location.replace('./casa_v8.html?v=v8-20261203');
+        location.replace('./casa_v6.html?v=bloque10-1');
       }catch(error){
         console.error(error);
         msg.textContent='Contraseña incorrecta. Inténtalo otra vez.';

@@ -573,7 +573,7 @@ const colliders = [];const walkingFloors=[];
 
 async function loadCurrentRevit() {
   const data = await new Promise((resolve, reject) => {
-    const open = indexedDB.open('casa-v6-protegida', 1);
+    const open = indexedDB.open('casa-v8-protegida', 1);
     open.onupgradeneeded = () => open.result.createObjectStore('modelo');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
@@ -586,7 +586,7 @@ async function loadCurrentRevit() {
         const bytes = get.result;
         store.delete('actual');
         if (!bytes) {
-          location.replace('./');
+          location.replace('./v8.html');
           reject(new Error('Vuelve a ingresar la contraseña.'));
           return;
         }
