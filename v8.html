@@ -62,7 +62,7 @@
         const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv},key,cipher);
         JSON.parse(new TextDecoder().decode(plain));
         await saveModel(plain);
-        location.replace('./casa_v8.html?v=v8-20261203b');
+        location.replace('./casa_v8.html?v=v8-20261203c');
       }catch(error){
         console.error(error);
         msg.textContent='Contraseña incorrecta. Inténtalo otra vez.';
